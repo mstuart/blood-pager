@@ -1,0 +1,92 @@
+namespace pager
+
+test "Link parses multiple lines and separators inside targets and quoted strings" {
+    let lines: Vec<str> = [
+        r#"<page1>; rel=prev; title="x, y; \"z\"""#,
+        " \t</a,b;c?q=%20#f> ; REL = \"alternate  NeXt\" , <page3>; rel=last",
+    ]
+    let links = parse_links(lines)?
+    assert links.len() == 3
+    assert links[0].params[1].value == .Some("x, y; \"z\"")
+    assert link_has_rel(links[1], "NEXT")
+    assert links[1].relations[0] == "alternate"
+    assert links[1].relations[1] == "NeXt"
+    assert links[1].params[0].name == "rel"
+    assert next_link(lines)? == .Some("/a,b;c?q=%20#f")
+    assert link_for(lines, "Last")? == .Some("page3")
+}
+
+test "Link retains extension flags, escaped values and repeated parameters" {
+    let line = r#"<x>; rel="https://e.test/r,a nxt"; X; x="café\\z"; hreflang=en; hreflang=fr; title*=UTF-8''caf%C3%A9"#
+    let links = parse_links([line.clone()])?
+    assert links[0].params.len() == 6
+    assert links[0].params[1].name == "x"
+    assert links[0].params[1].value == .None
+    assert links[0].params[2].value == .Some("café\\z")
+    assert links[0].params[3].value == .Some("en")
+    assert links[0].params[4].value == .Some("fr")
+    assert links[0].params[5].value == .Some("UTF-8''caf%C3%A9")
+    assert link_for([line], "https://E.TEST/r,a")? == .Some("x")
+}
+
+test "Link uses exact relation names and ignores empty list members" {
+    let empty: Vec<str> = []
+    assert next_link(empty)? == .None
+    assert next_link(["", ",, \t, ", "<prev>; rel=next-page; title=next"])? == .None
+    assert next_link(["<x>; rel=\"urn:next previous\"; title=next"])? == .None
+    assert next_link([" , <x>; rel=\"prev\tNEXT\" , ,"])? == .Some("x")
+    assert next_link(["<>; rel=next"])? == .Some("")
+    assert (try link_for(["<x>; rel=next"], "next prev")) is .Err(.InvalidLink)
+}
+
+test "Link does not follow a target in a different context" {
+    let line = "<x>; ANCHOR=\"#section\"; rel=next"
+    let links = parse_links([line.clone()])?
+    assert links[0].anchor == .Some("#section")
+    assert next_link([line.clone()])? == .None
+    assert next_link([line, "<y>; rel=next"])? == .Some("y")
+    assert next_link(["<x>; rel=next; anchor=\"\""])? == .None
+}
+
+test "Link lookup requires exactly one match and validates subsequent lines" {
+    let lines: Vec<str> = ["<x>; rel=next", "<y>; rel=\"prev NEXT\""]
+    assert parse_links(lines)?.len() == 2
+    assert (try next_link(lines)) is .Err(.InvalidLink)
+    assert (try next_link(["<x>; rel=next, <x>; rel=next"])) is .Err(.InvalidLink)
+    assert (try next_link(["<x>; rel=next", "<broken"])) is .Err(.InvalidLink)
+}
+
+test "Link rejects malformed framing, parameters, references and controls" {
+    let bad: Vec<str> = [
+        "x; rel=next", "<", "<x", "<x>", "<x>, <y>; rel=next", "<x>; rel=next;",
+        "<x>; rel=next <y>; rel=last", "<x>; rel=next junk", "<x>; rel=next; =x",
+        "<x>; rel", "<x>; rel=", "<x>; rel=\"\"", "<x>; rel=\"  \"", "<x>; rel=123",
+        "<x>; rel=\"next,prev\"", "<x>; rel=\"next\"junk", "<x>; rel=next; REL=prev",
+        "<x>; rel=next; rel*=UTF-8''prev", "<x>; rel=next; anchor", "<x>; rel=next; anchor=x; ANCHOR=y",
+        "<x>; rel=next; anchor*=UTF-8''a", "<x>; rel=next; anchor=\"a b\"",
+        "<x>; rel=next; title=\"x", "<x>; rel=next; title=\"x\\", "<x>; rel=next; title=\"x\r\"",
+        "<x>; rel=next\r\nInjected: no", "<x>; rel=next; title=\"\u{7f}\"",
+        "<x y>; rel=next", "<x\\y>; rel=next", "<x<y>; rel=next", "<x%>; rel=next",
+        "<x%0>; rel=next", "<x%0z>; rel=next", "<x#y#z>; rel=next", "<é>; rel=next",
+    ]
+    for line in bad {
+        assert (try next_link([line.clone()])) is .Err(.InvalidLink)
+    }
+}
+
+test "Link bounds include the last permitted byte, line and link" {
+    let padding = std.text.repeat(" ", 16384)
+    let full: Vec<str> = [padding.clone(), padding.clone(), padding.clone(), padding.clone()]
+    assert next_link(full)? == .None
+    full.push(" ")
+    assert (try next_link(full)) is .Err(.InvalidLink)
+    assert (try next_link(["$padding "])) is .Err(.InvalidLink)
+    let lines: Vec<str> = []
+    for _ in 0..256 { lines.push("") }
+    assert next_link(lines)? == .None
+    lines.push("")
+    assert (try next_link(lines)) is .Err(.InvalidLink)
+    let many = std.text.repeat("<x>; rel=prev,", 256)
+    assert parse_links([many.clone()])?.len() == 256
+    assert (try parse_links([many, "<y>; rel=next"])) is .Err(.InvalidLink)
+}

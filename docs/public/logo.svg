@@ -1,0 +1,13 @@
+<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+  <title>Blood Pager</title>
+  <rect fill="#374ed8" height="32" rx="8" width="32" />
+  <g
+    fill="none"
+    stroke="white"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    stroke-width="2"
+  >
+    <path d="M12 6h12v15H12zM8 11v14h12M15 11h6m-6 4h4" />
+  </g>
+</svg>

@@ -1,0 +1,9 @@
+namespace examples
+
+test "reject a new origin without changing the pending request" {
+    let walk = pager.Pager.links("https://api.test/books")?
+    let result = try walk.advance_link(.Some("https://other.test/page"))
+    assert result is .Err(.CrossOrigin)
+    assert walk.current() == .Some("https://api.test/books")
+    assert walk.completed() == 0u64
+}

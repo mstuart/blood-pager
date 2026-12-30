@@ -1,0 +1,194 @@
+namespace pager
+
+/// Errors never carry a request URL or cursor. Failed advances leave the
+/// current request and the completed-page count unchanged.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// Invalid URL syntax, unsupported scheme, credentials or port zero.
+    InvalidUrl
+    /// Raw or serialized URL exceeds the 65,536-byte limit.
+    UrlTooLong
+    /// A continuation changes the HTTP scheme, host or effective port.
+    CrossOrigin
+    /// Malformed, oversized or ambiguous Link field values.
+    InvalidLink
+    /// A managed key is empty or collides with another managed key.
+    InvalidKey
+    /// Zero limit or page size.
+    InvalidSize
+    /// Too many records, or an offset cannot make progress.
+    InvalidCount
+    /// The next request would exceed the walk's budget.
+    PageLimit
+    /// A cursor or resolved request URL appeared earlier in the walk.
+    Cycle
+    /// The next offset or page number would exceed u64.
+    Overflow
+    /// This response type does not match the pagination mode.
+    WrongMode
+    /// The walk already accepted a terminal response.
+    Finished
+}
+
+priv enum Mode {
+    Cursor(str)
+    Count { by_page: bool, size: u64, prefix: str, suffix: str }
+    Links
+}
+
+/// One independent, caller-driven pagination walk. Read current(), fetch
+/// that URL, then advance exactly once with the successful response.
+pub struct Pager {
+    priv mode: Mode
+    priv url: Option<str>
+    priv max_pages: u64
+    priv done: u64 = 0
+    priv position: u64 = 0
+    priv seen: Set<str> = Set.new<str>()
+}
+
+/// Return a fresh copy of the pending URL, or None after normal completion.
+/// Repeated reads are safe, including before a transport retry.
+pub fn Pager.current(p: Pager) -> Option<str> { p.url.clone() }
+
+/// Number of accepted responses, including a terminal response.
+pub fn Pager.completed(p: Pager) -> u64 { p.done }
+
+priv fn initial(move mode: Mode, move url: str, max_pages: u64) -> Pager fails { Error } {
+    if max_pages == 0 { fail .PageLimit }
+    check_length(url)?
+    Pager { mode, url: .Some(move url), max_pages }
+}
+
+/// Manage one query key. The optional initial cursor replaces any stale
+/// values in the URL. None omits the key, while Some("") sends an empty value.
+pub fn Pager.cursor(
+    url: str,
+    key: str = "cursor",
+    start: Option<str> = .None,
+    max_pages: u64 = 1000,
+) -> Pager fails { Error } {
+    let (base, prefix) = query_prefix(url, key)?
+    if start is .Some(token) {
+        check_length(token)?
+        let first = "$prefix${encoded(token)}"
+        let p = initial(.Cursor(move prefix), move first, max_pages)?
+        let _ = p.seen.insert(token.clone())
+        return move p
+    }
+    initial(.Cursor(move prefix), move base, max_pages)?
+}
+
+priv fn numbered(
+    url: str, by_page: bool, size: u64, start: u64,
+    key: str, size_key: str, max_pages: u64,
+) -> Pager fails { Error } {
+    if size == 0 { fail .InvalidSize }
+    if size_key.is_empty() { fail .InvalidKey }
+    let (_, prefix) = query_prefix(url, key, size_key)?
+    let suffix = "&${encoded(size_key)}=$size"
+    let first = "$prefix$start$suffix"
+    let p = initial(.Count { by_page, size, prefix, suffix }, move first, max_pages)?
+    p.position = start
+    move p
+}
+
+/// Request an offset and a positive item limit. The next offset advances
+/// by the number of items actually returned.
+pub fn Pager.offset(
+    url: str,
+    limit: u64,
+    start: u64 = 0,
+    offset_key: str = "offset",
+    limit_key: str = "limit",
+    max_pages: u64 = 1000,
+) -> Pager fails { Error } {
+    numbered(url, false, limit, start, offset_key, limit_key, max_pages)?
+}
+
+/// Request a page number and positive size. Use start = 0 for zero-based APIs.
+pub fn Pager.pages(
+    url: str,
+    size: u64,
+    start: u64 = 1,
+    page_key: str = "page",
+    size_key: str = "size",
+    max_pages: u64 = 1000,
+) -> Pager fails { Error } {
+    numbered(url, true, size, start, page_key, size_key, max_pages)?
+}
+
+/// Follow relative or absolute next links on the original HTTP(S) origin.
+pub fn Pager.links(url: str, max_pages: u64 = 1000) -> Pager fails { Error } {
+    let first = request_url(parse_base(url)?)
+    let p = initial(.Links, first.clone(), max_pages)?
+    let _ = p.seen.insert(move first)
+    move p
+}
+
+priv fn Pager.finish(mut p: Pager) {
+    p.done += 1
+    p.url = .None
+}
+
+// Only continuations consume another slot. Completing exactly max_pages
+// requests is legal when the last one reports no successor.
+priv fn Pager.continue_with(mut p: Pager, move url: str, move identity: Option<str>) fails { Error } {
+    if p.done == p.max_pages - 1 { fail .PageLimit }
+    check_length(url)?
+    match move identity {
+        .Some(id) => {
+            if !p.seen.insert(move id) { fail .Cycle }
+        },
+        .None => (),
+    }
+    p.done += 1
+    p.url = .Some(move url)
+}
+
+/// Advance using a raw, unencoded cursor from the response, or None to end.
+/// A cursor already used in this walk fails with Cycle.
+pub fn Pager.advance_cursor(mut p: Pager, token: Option<str>) fails { Error } {
+    if p.url.is_none() { fail .Finished }
+    let .Cursor(prefix) = p.mode else { fail .WrongMode }
+    let .Some(value) = token else { p.finish(); return }
+    check_length(value)?
+    let next = "$prefix${encoded(value)}"
+    p.continue_with(move next, token.clone())?
+}
+
+/// Accept an offset or page response. A short page ends the walk unless
+/// the API supplies an explicit has-more flag. Counts cannot exceed the
+/// requested size. Offsets require nonzero progress when more is true.
+pub fn Pager.advance_count(mut p: Pager, count: u64, more: Option<bool> = .None) fails { Error } {
+    if p.url.is_none() { fail .Finished }
+    let .Count { by_page, size, prefix, suffix } = p.mode else { fail .WrongMode }
+    if count > size { fail .InvalidCount }
+    let keep = more ?? (count == size)
+    if !keep { p.finish(); return }
+    let step = if by_page { 1u64 } else { count }
+    if step == 0 { fail .InvalidCount }
+    if step > std.u64.MAX - p.position { fail .Overflow }
+    let position = p.position + step
+    let next = "$prefix$position$suffix"
+    p.continue_with(move next, .None)?
+    p.position = position
+}
+
+/// Resolve the next reference against the current request. None ends the
+/// walk. Any change to scheme, normalized host or effective port is rejected.
+pub fn Pager.advance_link(mut p: Pager, target: Option<str>) fails { Error } {
+    let .Some(current) = p.url else { fail .Finished }
+    if !(p.mode is .Links) { fail .WrongMode }
+    let .Some(value) = target else { p.finish(); return }
+    let next = resolve_next(current, value)?
+    p.continue_with(next.clone(), .Some(move next))?
+}
+
+/// Follow an unambiguous rel=next from all Link field values for this
+/// response. Missing next completes the walk. Invalid fields fail atomically.
+pub fn Pager.advance_headers(mut p: Pager, values: [str]) fails { Error } {
+    if p.url.is_none() { fail .Finished }
+    if !(p.mode is .Links) { fail .WrongMode }
+    p.advance_link(next_link(values)?)?
+}

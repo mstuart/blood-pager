@@ -1,0 +1,230 @@
+namespace pager
+
+priv fn link_check_field(value: str) fails { Error } {
+    if value.len() > 16384 { fail .InvalidLink }
+    let raw: [u8] = value
+    for b in raw {
+        if (b < 32 && b != '\t') || b == 127 { fail .InvalidLink }
+    }
+}
+
+priv fn link_skip_space(raw: [u8], mut at: u64) {
+    while at < raw.len() && (raw[at] == ' ' || raw[at] == '\t') { at += 1 }
+}
+
+priv fn link_token_end(raw: [u8], start: u64) -> u64 {
+    let at = start
+    while at < raw.len() {
+        let b = raw[at]
+        if !std.text.is_ascii_alnum(b) && std.bytes.find_byte_opt(r#"!#$%&'*+-.^_`|~"#, b) is .None { break }
+        at += 1
+    }
+    at
+}
+
+priv fn link_read_token(raw: [u8], mut at: u64) -> str fails { Error } {
+    let start = at
+    at = link_token_end(raw, start)
+    if at == start { fail .InvalidLink }
+    try { std.bytes.to_str(raw[start..at])? } catch { _ => fail .InvalidLink }
+}
+
+// Call link_check_field first. Quoted pairs consume one octet, including an escaped
+// quote or backslash. A closing quote leaves the cursor at the next separator.
+priv fn link_read_value(raw: [u8], mut at: u64) -> str fails { Error } {
+    if at == raw.len() || raw[at] != '"' { return link_read_token(raw, mut at)? }
+    at += 1
+    let out = std.bytes.Bytes.new()
+    while at < raw.len() {
+        let b = raw[at]
+        at += 1
+        if b == '"' {
+            return try { out.into_str()? } catch { _ => fail .InvalidLink }
+        }
+        if b == '\\' {
+            if at == raw.len() { fail .InvalidLink }
+            b = raw[at]
+            at += 1
+        }
+        out.push_byte(b)
+    }
+    fail .InvalidLink
+}
+
+/// Link parameters in wire order, with ASCII-lowercase names. Values have
+/// quoted pairs unescaped. A bare extension flag has no value.
+@derive(std.Eq, std.Show)
+priv struct LinkParam {
+    priv name: str
+    priv value: Option<str> = .None
+}
+
+/// A Web Link with its original URI reference and relation spellings.
+/// params includes rel and anchor. Extended values such as title* stay encoded.
+@derive(std.Eq, std.Show)
+priv struct Link {
+    priv target: str
+    priv relations: Vec<str> = []
+    priv anchor: Option<str> = .None
+    priv params: Vec<LinkParam> = []
+}
+
+/// Compare complete relation names using RFC 8288 ASCII case folding.
+/// This tests the link itself, without filtering by context.
+priv fn link_has_rel(link: Link, relation: str) -> bool {
+    for item in link.relations {
+        if item.eq_ignore_ascii_case(relation) { return true }
+    }
+    false
+}
+
+// Permit RFC 3986 characters, including commas and semicolons. Check percent
+// triplets here, leaving scheme-specific validation and resolution to the caller.
+priv fn link_reference(raw: [u8]) fails { Error } {
+    let at = 0u64
+    let fragment = false
+    while at < raw.len() {
+        let b = raw[at]
+        at += 1
+        if b == '%' {
+            if raw.len() - at < 2 || !std.text.is_ascii_hexdigit(raw[at]) ||
+                !std.text.is_ascii_hexdigit(raw[at + 1]) { fail .InvalidLink }
+            at += 2
+        } else if b == '#' {
+            if fragment { fail .InvalidLink }
+            fragment = true
+        } else if !std.text.is_ascii_alnum(b) && std.bytes.find_byte_opt(r#"-._~:/?[]@!$&'()*+,;="#, b) is .None {
+            fail .InvalidLink
+        }
+    }
+}
+
+// A registered name or an extension URI with a scheme.
+priv fn link_relation(raw: [u8]) fails { Error } {
+    if raw.len() == 0 || !std.text.is_ascii_alpha(raw[0]) { fail .InvalidLink }
+    let plus = false
+    for b in raw {
+        if b == ':' {
+            link_reference(raw)?
+            return
+        }
+        if b == '+' { plus = true }
+        else if b != '-' && b != '.' && !std.text.is_ascii_alnum(b) { fail .InvalidLink }
+    }
+    if plus { fail .InvalidLink }
+}
+
+priv fn link_relations(value: str) -> Vec<str> fails { Error } {
+    let raw: [u8] = value
+    let at = 0u64
+    let items: Vec<str> = []
+    link_skip_space(raw, mut at)
+    while at < raw.len() {
+        let start = at
+        while at < raw.len() && raw[at] != ' ' && raw[at] != '\t' { at += 1 }
+        link_relation(raw[start..at])?
+        items.push(value[start..at].clone())
+        link_skip_space(raw, mut at)
+    }
+    if items.is_empty() { fail .InvalidLink }
+    items
+}
+
+priv fn link_param(raw: [u8], mut at: u64) -> LinkParam fails { Error } {
+    link_skip_space(raw, mut at)
+    let name = std.text.ascii_lower_str(link_read_token(raw, mut at)?)
+    link_skip_space(raw, mut at)
+    if at == raw.len() || raw[at] != '=' { return LinkParam { name } }
+    at += 1
+    link_skip_space(raw, mut at)
+    let value = link_read_value(raw, mut at)?
+    link_skip_space(raw, mut at)
+    LinkParam { name, value: .Some(value) }
+}
+
+priv fn link_entry(line: str, mut at: u64) -> Link fails { Error } {
+    let raw: [u8] = line
+    if raw[at] != '<' { fail .InvalidLink }
+    at += 1
+    let end = std.bytes.find_byte(raw, at, raw.len(), '>')
+    if end == raw.len() { fail .InvalidLink }
+    link_reference(raw[at..end])?
+    let link = Link { target: line[at..end].clone() }
+    at = end + 1
+    link_skip_space(raw, mut at)
+    while at < raw.len() && raw[at] == ';' {
+        at += 1
+        let param = link_param(raw, mut at)?
+        if param.name == "rel" {
+            let .Some(value) = param.value else { fail .InvalidLink }
+            if !link.relations.is_empty() { fail .InvalidLink }
+            link.relations = link_relations(value)?
+        } else if param.name == "anchor" {
+            let .Some(value) = param.value else { fail .InvalidLink }
+            if link.anchor is .Some(_) { fail .InvalidLink }
+            link_reference(value)?
+            link.anchor = .Some(value.clone())
+        } else if param.name == "rel*" || param.name == "anchor*" {
+            // Do not let an extended parameter override routing metadata.
+            fail .InvalidLink
+        }
+        link.params.push(param)
+    }
+    if link.relations.is_empty() { fail .InvalidLink }
+    link
+}
+
+priv fn link_line(mut links: Vec<Link>, line: str) fails { Error } {
+    link_check_field(line)?
+    let raw: [u8] = line
+    let at = 0u64
+    while at < raw.len() {
+        link_skip_space(raw, mut at)
+        if at == raw.len() { break }
+        if raw[at] != ',' {
+            if links.len() == 256 { fail .InvalidLink }
+            links.push(link_entry(line, mut at)?)
+            if at == raw.len() { break }
+            if raw[at] != ',' { fail .InvalidLink }
+        }
+        at += 1
+    }
+}
+
+/// Parse RFC 8288 Link field values in order. Empty list elements are ignored.
+/// Strictly require one rel per link and at most one anchor. Limit input to
+/// 256 lines, 16 KiB per line, 64 KiB total and 256 links. Any failure,
+/// including malformed quoting or exceeding a limit, returns InvalidLink.
+priv fn parse_links(values: [str]) -> Vec<Link> fails { Error } {
+    if values.len() > 256 { fail .InvalidLink }
+    let budget = 65536u64
+    let links: Vec<Link> = []
+    for line in values {
+        if line.len() > budget { fail .InvalidLink }
+        budget -= line.len()
+        link_line(mut links, line)?
+    }
+    links
+}
+
+/// Return the unique matching target for the default context. Ignore links
+/// with explicit anchors and reject multiple matches, even across field lines.
+priv fn link_for(values: [str], relation: str) -> Option<str> fails { Error } {
+    if relation.len() > 16384 { fail .InvalidLink }
+    link_relation(relation)?
+    let links = parse_links(values)?
+    let target: Option<str> = .None
+    for link in links {
+        if link.anchor is .None && link_has_rel(link, relation) {
+            if target is .Some(_) { fail .InvalidLink }
+            target = .Some(link.target.clone())
+        }
+    }
+    target
+}
+
+/// Find the unique unanchored next target without resolving or fetching it.
+/// Validate the resulting URL and origin before forwarding credentials.
+pub fn next_link(values: [str]) -> Option<str> fails { Error } {
+    link_for(values, "next")?
+}

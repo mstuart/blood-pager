@@ -1,0 +1,9 @@
+namespace examples
+
+test "advance by the number of records received" {
+    let walk = pager.Pager.offset("https://api.test/books", 50)?
+    walk.advance_count(12, .Some(true))?
+    assert walk.current() == .Some("https://api.test/books?offset=12&limit=50")
+    walk.advance_count(4)?
+    assert walk.current() == .None
+}

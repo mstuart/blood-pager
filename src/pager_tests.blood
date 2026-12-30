@@ -1,0 +1,204 @@
+namespace pager
+
+priv const ITEMS: str = "https://api.example/items"
+
+test "cursor reads are lazy and idempotent and one response ends a walk" {
+    let p = Pager.cursor(ITEMS)?
+    assert p.current() == .Some(ITEMS)
+    assert p.current() == .Some(ITEMS)
+    assert p.completed() == 0
+    p.advance_cursor(.None)?
+    assert p.completed() == 1
+    assert p.current().is_none()
+    assert (try p.advance_cursor(.Some("late"))) is .Err(.Finished)
+    assert p.completed() == 1
+}
+
+test "cursor treats opaque values as raw UTF-8 and empty as a token" {
+    let p = Pager.cursor(ITEMS, "after [id]", .Some(""))?
+    assert p.current() == .Some("$ITEMS?after%20%5Bid%5D=")
+    let token = "a+ /==%2F&?=#雪~.-_"
+    p.advance_cursor(.Some(token))?
+    assert p.current() == .Some("$ITEMS?after%20%5Bid%5D=a%2B%20%2F%3D%3D%252F%26%3F%3D%23%E9%9B%AA~.-_")
+    assert (try p.advance_cursor(.Some(""))) is .Err(.Cycle)
+    assert p.completed() == 1
+    p.advance_cursor(.None)?
+    assert p.completed() == 2
+}
+
+test "cursor removes stale fields without re-encoding unrelated data" {
+    let p = Pager.cursor("$ITEMS?x=1&next+id=a&x=two+words&flag&next%20id=b&raw=%2f%2F#frag", "next id")?
+    let clean = "$ITEMS?x=1&x=two+words&flag&raw=%2f%2F"
+    assert p.current() == .Some(clean.clone())
+    p.advance_cursor(.Some("abc"))?
+    assert p.current() == .Some("$clean&next%20id=abc")
+    p.advance_cursor(.Some("xyz"))?
+    assert p.current() == .Some("$clean&next%20id=xyz")
+}
+
+test "cursor detects nonconsecutive repeats and can recover" {
+    let p = Pager.cursor(ITEMS)?
+    p.advance_cursor(.Some("a"))?
+    p.advance_cursor(.Some("b"))?
+    assert (try p.advance_cursor(.Some("a"))) is .Err(.Cycle)
+    assert (try p.advance_cursor(.Some("b"))) is .Err(.Cycle)
+    assert p.current() == .Some("$ITEMS?cursor=b")
+    assert p.completed() == 2
+    p.advance_cursor(.Some("c"))?
+    assert p.completed() == 3
+}
+
+test "cursor walk loop stops at the first absent continuation" {
+    let tokens: Vec<Option<str>> = [.Some("x"), .Some("xy"), .None]
+    let p = Pager.cursor(ITEMS, "after", .None, 3)?
+    let fetched: Vec<str> = []
+    while p.current() is .Some(url) {
+        fetched.push(url.clone())
+        p.advance_cursor(tokens[p.completed()])?
+    }
+    assert fetched == [ITEMS, "$ITEMS?after=x", "$ITEMS?after=xy"]
+    assert p.completed() == 3
+}
+
+test "offset advances by returned count with explicit more and stops on short page" {
+    let p = Pager.offset("$ITEMS?skip=2&tag=red&take=4&%73kip&tag=blue", 5, 10, "skip", "take")?
+    assert p.current() == .Some("$ITEMS?tag=red&tag=blue&skip=10&take=5")
+    p.advance_count(3, .Some(true))?
+    assert p.current() == .Some("$ITEMS?tag=red&tag=blue&skip=13&take=5")
+    p.advance_count(5)?
+    assert p.current() == .Some("$ITEMS?tag=red&tag=blue&skip=18&take=5")
+    p.advance_count(4)?
+    assert p.current().is_none()
+    assert p.completed() == 3
+}
+
+test "offset refuses inconsistent counts and repeated zero progress" {
+    let p = Pager.offset(ITEMS, 5)?
+    assert (try p.advance_count(6)) is .Err(.InvalidCount)
+    assert (try p.advance_count(0, .Some(true))) is .Err(.InvalidCount)
+    assert p.current() == .Some("$ITEMS?offset=0&limit=5")
+    assert p.completed() == 0
+    p.advance_count(0)?
+    assert p.current().is_none()
+    assert (try p.advance_count(5)) is .Err(.Finished)
+}
+
+test "page defaults start at one and support a full final page" {
+    let p = Pager.pages(ITEMS, 50)?
+    assert p.current() == .Some("$ITEMS?page=1&size=50")
+    p.advance_count(50)?
+    assert p.current() == .Some("$ITEMS?page=2&size=50")
+    p.advance_count(50, .Some(false))?
+    assert p.current().is_none()
+    assert p.completed() == 2
+}
+
+test "page can start at zero and continue across a filtered empty page" {
+    let p = Pager.pages("$ITEMS?", 2, 0, "page[number]", "page[size]")?
+    assert p.current() == .Some("$ITEMS?page%5Bnumber%5D=0&page%5Bsize%5D=2")
+    p.advance_count(0, .Some(true))?
+    assert p.current() == .Some("$ITEMS?page%5Bnumber%5D=1&page%5Bsize%5D=2")
+    p.advance_count(1)?
+    assert p.current().is_none()
+}
+
+test "page and offset overflow are checked only when advancing" {
+    let p = Pager.pages(ITEMS, 1, std.u64.MAX)?
+    assert (try p.advance_count(1)) is .Err(.Overflow)
+    assert p.completed() == 0
+    p.advance_count(1, .Some(false))?
+    assert p.current().is_none()
+    let o = Pager.offset(ITEMS, 2, std.u64.MAX - 2)?
+    o.advance_count(2)?
+    assert o.current() == .Some("$ITEMS?offset=18446744073709551615&limit=2")
+    assert (try o.advance_count(2)) is .Err(.Overflow)
+    assert o.completed() == 1
+    o.advance_count(0)?
+    assert o.current().is_none()
+}
+
+test "invalid configurations fail before a request" {
+    assert (try Pager.cursor(ITEMS, "")) is .Err(.InvalidKey)
+    assert (try Pager.offset(ITEMS, 0)) is .Err(.InvalidSize)
+    assert (try Pager.pages(ITEMS, 0)) is .Err(.InvalidSize)
+    assert (try Pager.offset(ITEMS, 1, 0, "same", "same")) is .Err(.InvalidKey)
+    assert (try Pager.pages(ITEMS, 1, 1, "", "n")) is .Err(.InvalidKey)
+    assert (try Pager.pages(ITEMS, 1, 1, "p", "")) is .Err(.InvalidKey)
+    assert (try Pager.links(ITEMS, 0)) is .Err(.PageLimit)
+}
+
+test "page ceiling rejects only an extra request and preserves the pending URL" {
+    let p = Pager.cursor(ITEMS, "after", .None, 2)?
+    p.advance_cursor(.Some("one"))?
+    assert (try p.advance_cursor(.Some("two"))) is .Err(.PageLimit)
+    assert p.current() == .Some("$ITEMS?after=one")
+    assert p.completed() == 1
+    p.advance_cursor(.None)?
+    assert p.completed() == 2
+    let pages = Pager.pages(ITEMS, 10, 1, "page", "size", 1)?
+    assert (try pages.advance_count(10)) is .Err(.PageLimit)
+    assert pages.completed() == 0
+    pages.advance_count(9)?
+    assert pages.current().is_none()
+}
+
+test "wrong response types cannot end or advance a walk" {
+    let p = Pager.cursor(ITEMS)?
+    assert (try p.advance_link(.None)) is .Err(.WrongMode)
+    assert (try p.advance_count(0)) is .Err(.WrongMode)
+    assert p.current() == .Some(ITEMS)
+    let links = Pager.links(ITEMS)?
+    assert (try links.advance_cursor(.None)) is .Err(.WrongMode)
+    assert links.completed() == 0
+}
+
+test "header walk resolves targets and ends when only prev remains" {
+    let p = Pager.links(ITEMS)?
+    let headers: Vec<str> = [
+        "</first>; rel=first; title=\"one, two\"",
+        "<?page=2>; rel=\"next alternate\"",
+    ]
+    p.advance_headers(headers)?
+    assert p.current() == .Some("$ITEMS?page=2")
+    p.advance_headers(["<../page/3>; rel=next"])?
+    assert p.current() == .Some("https://api.example/page/3")
+    p.advance_headers(["</items?page=2>; rel=prev"])?
+    assert p.current().is_none()
+    assert p.completed() == 3
+    assert (try p.advance_headers(["<broken"])) is .Err(.Finished)
+}
+
+test "header parsing origin and cycle errors do not change the current URL" {
+    let p = Pager.links(ITEMS)?
+    assert (try p.advance_headers(["</one>; rel=next", "</two>; rel=next"])) is .Err(.InvalidLink)
+    assert (try p.advance_headers(["</two>; rel=next", "<broken"])) is .Err(.InvalidLink)
+    assert (try p.advance_headers(["<//other.example>; rel=next"])) is .Err(.CrossOrigin)
+    assert (try p.advance_headers(["<ftp://api.example>; rel=next"])) is .Err(.InvalidUrl)
+    assert (try p.advance_headers(["<>; rel=next"])) is .Err(.Cycle)
+    assert p.completed() == 0
+    assert p.current() == .Some(ITEMS)
+    p.advance_headers(["</two>; rel=next"])?
+    assert p.current() == .Some("https://api.example/two")
+    let empty: Vec<str> = []
+    p.advance_headers(empty)?
+    assert p.completed() == 2
+    assert p.current().is_none()
+    let offset = Pager.offset(ITEMS, 5)?
+    assert (try offset.advance_headers(empty)) is .Err(.WrongMode)
+}
+
+test "opaque cursor round-trips all ASCII bytes without adding query fields" {
+    let p = Pager.cursor("$ITEMS?scope=all", "page[token]")?
+    for i in 0..128 {
+        let token = std.text.from_utf8([i.to_u8()])?
+        p.advance_cursor(.Some(token.clone()))?
+        let .Some(url) = p.current() else { fail Error.Finished }
+        let parsed = std.url.parse(url)?
+        assert parsed.fragment.is_none()
+        let .Some(query) = parsed.query else { fail Error.InvalidUrl }
+        assert query.split("&").len() == 2
+        assert std.url.query_param(query, "page[token]")? == token
+    }
+    assert p.completed() == 128
+    assert (try p.advance_cursor(.Some(" "))) is .Err(.Cycle)
+}

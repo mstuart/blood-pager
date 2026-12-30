@@ -1,0 +1,10 @@
+namespace examples
+
+test "read a zero-based API" {
+    let walk = pager.Pager.pages("https://api.test/books", 25, 0)?
+    assert walk.current() == .Some("https://api.test/books?page=0&size=25")
+    walk.advance_count(25)?
+    assert walk.current() == .Some("https://api.test/books?page=1&size=25")
+    walk.advance_count(25, .Some(false))?
+    assert walk.current() == .None
+}

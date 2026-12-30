@@ -1,0 +1,11 @@
+namespace examples
+
+test "encode an opaque cursor once" {
+    let walk = pager.Pager.cursor("https://api.test/books?lang=en", "after")?
+    assert walk.current() == .Some("https://api.test/books?lang=en")
+    walk.advance_cursor(.Some("a+b/2="))?
+    assert walk.current() == .Some("https://api.test/books?lang=en&after=a%2Bb%2F2%3D")
+    walk.advance_cursor(.None)?
+    assert walk.current() == .None
+    assert walk.completed() == 2u64
+}

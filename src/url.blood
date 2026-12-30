@@ -1,0 +1,116 @@
+namespace pager
+
+// Reject inputs that WHATWG parsers silently repair. In particular, do not
+// treat "https:other" as a path or a backslash as an authority separator.
+priv fn validate_reference(raw: str, absolute: bool) fails { Error } {
+    check_length(raw)?
+    let bytes: [u8] = raw
+    let end = bytes.len()
+    let first = end
+    for i in 0..end {
+        let b = bytes[i]
+        if b <= 32 || b == 127 || b == '\\' { fail .InvalidUrl }
+        if b == '%' && (end - i < 3 || !std.text.is_ascii_hexdigit(bytes[i + 1])
+            || !std.text.is_ascii_hexdigit(bytes[i + 2])) {
+            fail .InvalidUrl
+        }
+        if first == end && (b == ':' || b == '/' || b == '?' || b == '#') {
+            first = i
+        }
+    }
+
+    let start = 0u64
+    if first < end && bytes[first] == ':' {
+        let scheme = raw[..first]
+        if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+            fail .InvalidUrl
+        }
+        start = first + 1
+    } else if absolute {
+        fail .InvalidUrl
+    }
+    if !raw[start..].starts_with("//") {
+        if start != 0 { fail .InvalidUrl }
+        return
+    }
+    // Reject all userinfo, even an empty user or password, before parsing.
+    let host = start + 2
+    if host == end { fail .InvalidUrl }
+    for i in host..end {
+        let b = bytes[i]
+        if b == '@' { fail .InvalidUrl }
+        if b == '/' || b == '?' || b == '#' {
+            if i == host { fail .InvalidUrl }
+            break
+        }
+    }
+}
+
+// Require the canonical serialization to be usable by a strict HTTP
+// consumer as well. In particular, Blood's client rejects explicit port 0.
+priv fn check_http(url: std.url.Url) fails { Error } {
+    if url.host.is_empty() || !url.userinfo.is_empty() || url.port == .Some(0) {
+        fail .InvalidUrl
+    }
+    try { let _ = std.url.parse_view(url.text)? } catch { _ => fail Error.InvalidUrl }
+}
+
+priv fn parse_base(url: str) -> std.url.Url fails { Error } {
+    validate_reference(url, true)?
+    let parsed = try { std.url.parse(url)? } catch { _ => fail Error.InvalidUrl }
+    check_http(parsed)?
+    move parsed
+}
+
+// Only a serialized HTTP request URL enters the seen set. Fragments never
+// reach the server, so changing one cannot advance a walk.
+priv fn request_url(parsed: std.url.Url) -> str {
+    let end = parsed.text.find("#") ?? parsed.text.len()
+    parsed.text[..end].clone()
+}
+
+priv fn resolve_next(current: str, target: str) -> str fails { Error } {
+    validate_reference(target, false)?
+    let base = parse_base(current)?
+    let next = try { base.resolve(target)? } catch { _ => fail Error.InvalidUrl }
+    check_http(next)?
+    if next.scheme != base.scheme || next.host != base.host || next.port != base.port {
+        fail .CrossOrigin
+    }
+    request_url(next)
+}
+
+priv fn encoded(raw: str) -> str {
+    let result = ""
+    std.url.encode_component(mut result, raw)
+    result
+}
+
+// Decode just the keys to remove every spelling of the managed parameters.
+// Other fields retain their order, duplicates, bare flags and original escapes.
+// Return both the initial URL without pagination and the prefix for a value.
+priv fn query_prefix(url: str, key: str, other: str = "") -> (str, str) fails { Error } {
+    if key.is_empty() || key == other { fail .InvalidKey }
+    check_length(key)?
+    check_length(other)?
+    let parsed = parse_base(url)?
+    let base = "${parsed.origin()}${parsed.path}"
+    let sep = "?"
+    if parsed.query is .Some(query) && !query.is_empty() {
+        for field in query.split("&") {
+            let eq = field.find("=") ?? field.len()
+            let name = ""
+            try { std.url.decode_component(field[..eq], mut name)? } catch { _ => fail Error.InvalidUrl }
+            if name == key || (!other.is_empty() && name == other) { continue }
+            base.push(sep)
+            base.push(field)
+            sep = "&"
+        }
+    }
+    let prefix = "$base$sep${encoded(key)}="
+    (move base, move prefix)
+}
+
+priv fn check_length(url: str) fails { Error } {
+    if url.len() > 65536 { fail .UrlTooLong }
+}

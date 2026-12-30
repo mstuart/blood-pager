@@ -1,0 +1,10 @@
+namespace examples
+
+test "follow a relative link" {
+    let walk = pager.Pager.links("https://api.test/books", 2)?
+    let links: Vec<str> = ["<?page=2>; rel=next; title=\"Books, continued\""]
+    walk.advance_headers(links.view_of())?
+    assert walk.current() == .Some("https://api.test/books?page=2")
+    walk.advance_link(.None)?
+    assert walk.completed() == 2u64
+}

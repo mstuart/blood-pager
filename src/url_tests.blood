@@ -1,0 +1,134 @@
+namespace pager
+
+test "links resolve query path directory root and network references in sequence" {
+    let p = Pager.links("HTTPS://API.Example:443/v1/users/list?tag=old#top")?
+    assert p.current() == .Some("https://api.example/v1/users/list?tag=old")
+    p.advance_link(.Some("?page=2&tag=%2f#note"))?
+    assert p.current() == .Some("https://api.example/v1/users/list?page=2&tag=%2f")
+    p.advance_link(.Some("../groups/?page=3"))?
+    assert p.current() == .Some("https://api.example/v1/groups/?page=3")
+    p.advance_link(.Some("./more"))?
+    assert p.current() == .Some("https://api.example/v1/groups/more")
+    p.advance_link(.Some("/v2/./items?x=1&x=2"))?
+    assert p.current() == .Some("https://api.example/v2/items?x=1&x=2")
+    p.advance_link(.Some("//API.EXAMPLE:443/next"))?
+    assert p.current() == .Some("https://api.example/next")
+    p.advance_link(.Some("https://api.example/done"))?
+    assert p.current() == .Some("https://api.example/done")
+    p.advance_link(.None)?
+    assert p.current().is_none()
+    assert p.completed() == 7
+    assert (try p.advance_link(.None)) is .Err(.Finished)
+}
+
+test "links compare all earlier canonical request URLs and ignore fragments" {
+    let p = Pager.links("https://api.example#top")?
+    assert p.current() == .Some("https://api.example/")
+    assert (try p.advance_link(.Some(""))) is .Err(.Cycle)
+    assert (try p.advance_link(.Some("#other"))) is .Err(.Cycle)
+    p.advance_link(.Some("/second"))?
+    p.advance_link(.Some("third"))?
+    assert (try p.advance_link(.Some("HTTPS://API.example:443/a/../#again"))) is .Err(.Cycle)
+    assert p.current() == .Some("https://api.example/third")
+    assert p.completed() == 2
+}
+
+test "links require matching scheme host and effective port" {
+    let p = Pager.links("https://api.example/items?after=first")?
+    let external: Vec<str> = [
+        "https://api.example.evil/items",
+        "https://evil.example/items",
+        "http://api.example/items",
+        "//evil.example",
+        "//api.example:80/",
+        "//api.example:8443/",
+        "https://api.example./items",
+    ]
+    for ref in external {
+        assert (try p.advance_link(.Some(ref.clone()))) is .Err(.CrossOrigin)
+    }
+    assert p.completed() == 0
+    assert p.current() == .Some("https://api.example/items?after=first")
+    p.advance_link(.Some("https://API.EXAMPLE:443/ok"))?
+    assert p.current() == .Some("https://api.example/ok")
+}
+
+test "links normalize default ports and IPv6 literals" {
+    let p = Pager.links("http://[::1]:8080/dir/")?
+    p.advance_link(.Some("http://[0:0:0:0:0:0:0:1]:8080/a"))?
+    assert p.current() == .Some("http://[::1]:8080/a")
+    assert (try p.advance_link(.Some("http://[::1]/b"))) is .Err(.CrossOrigin)
+    let plain = Pager.links("http://localhost")?
+    plain.advance_link(.Some("//localhost:80/items"))?
+    assert plain.current() == .Some("http://localhost/items")
+    assert (try plain.advance_link(.Some("https://localhost/items"))) is .Err(.CrossOrigin)
+}
+
+test "base URLs require absolute HTTP or HTTPS and disallow credentials" {
+    let invalid: Vec<str> = [
+        "", "items", "//example.org/a", "/a", "https:", "https:/items", "https:///items",
+        "https://", "http://?x", "https://example.org:0", "data:text/plain,x", "ftp://example.org",
+        "https://user:secret@example.org/a", "https://@example.org/a", "http://example.org:99999/",
+        " https://example.org", "https://example.org/\r\n", "https://example.org/a b",
+        "https://example.org/%x1", "https://example.org/?x=%2", "https://example.org/?x=%",
+        "https://example.org\\evil",
+    ]
+    for raw in invalid {
+        assert (try Pager.links(raw)) is .Err(.InvalidUrl)
+        assert (try Pager.cursor(raw)) is .Err(.InvalidUrl)
+    }
+}
+
+test "malformed or credentialed next references leave a retryable URL" {
+    let p = Pager.links("https://api.example/items")?
+    let invalid: Vec<str> = [
+        " /unsafe", "a\tb", "a\nb", "x\\y", "javascript:alert(1)", "http:other", "https:/foo",
+        "///evil", "//", "//?a", "https://user@api.example/a", "//@api.example/a",
+        "//evil@api.example/b", "https://api.example:99999", "after?x=%", "?q=%GG",
+    ]
+    for raw in invalid {
+        assert (try p.advance_link(.Some(raw.clone()))) is .Err(.InvalidUrl)
+    }
+    assert p.completed() == 0
+    p.advance_link(.Some("name@domain?next=a:b"))?
+    assert p.current() == .Some("https://api.example/name@domain?next=a:b")
+}
+
+test "link page budget does not consume the final request on error" {
+    let p = Pager.links("https://api.example/first", 1)?
+    assert (try p.advance_link(.Some("/next"))) is .Err(.PageLimit)
+    assert p.completed() == 0
+    assert p.current() == .Some("https://api.example/first")
+    p.advance_link(.None)?
+    assert p.completed() == 1
+}
+
+test "URL bound applies to raw and serialized continuations" {
+    let long = std.text.repeat("x", 65536)
+    assert (try Pager.links("http://example.org/$long")) is .Err(.UrlTooLong)
+    let p = Pager.links("https://api.example")?
+    assert (try p.advance_link(.Some(long.clone()))) is .Err(.UrlTooLong)
+    let c = Pager.cursor("https://api.example")?
+    assert (try c.advance_cursor(.Some(long.clone()))) is .Err(.UrlTooLong)
+    let spaces = std.text.repeat(" ", 32768)
+    assert (try c.advance_cursor(.Some(move spaces))) is .Err(.UrlTooLong)
+    assert c.completed() == 0
+    c.advance_cursor(.Some("short"))?
+    assert c.current() == .Some("https://api.example/?cursor=short")
+}
+
+test "exact URL length boundary permits a final page but blocks growth" {
+    let prefix = "https://api.example/"
+    let path = std.text.repeat("a", 65536 - prefix.len())
+    let p = Pager.links("$prefix$path")?
+    assert p.current() == .Some("$prefix$path")
+    assert (try p.advance_link(.Some("?"))) is .Err(.UrlTooLong)
+    assert p.completed() == 0
+    p.advance_link(.None)?
+    assert p.completed() == 1
+}
+
+test "opaque query values and encoded key aliases retain surrounding fields" {
+    let p = Pager.cursor("https://api.example/?flag&&raw=%FF&after%2B=old&%61fter%2b&after+=keep&x=a=b", "after+", .Some("+"))?
+    assert p.current() == .Some("https://api.example/?flag&&raw=%FF&after+=keep&x=a=b&after%2B=%2B")
+}

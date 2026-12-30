@@ -1,0 +1,145 @@
+<svg fill="none" viewBox="0 0 580 408" xmlns="http://www.w3.org/2000/svg">
+  <title>Three numbered response pages linked by a cursor</title>
+  <defs>
+    <pattern height="5" id="shade" patternUnits="userSpaceOnUse" width="5">
+      <path d="m-1 1 2-2m-2 7L6-1m-2 7 2-2" stroke="#181d28" stroke-width="1" />
+    </pattern>
+    <pattern height="5" id="ink" patternUnits="userSpaceOnUse" width="5">
+      <circle cx="2" cy="2" fill="#222838" r="1.1" />
+    </pattern>
+    <g id="plus" stroke="#898987" stroke-width="1.3">
+      <path d="M-6 0H6M0-6V6" />
+    </g>
+  </defs>
+  <g stroke="#99988f" stroke-dasharray="5 5" stroke-width="1">
+    <path d="M24 265 504 25M53 380 553 130M34 136 505 372M151 29 554 230" />
+  </g>
+  <use href="#plus" x="49" y="65" />
+  <use href="#plus" x="523" y="328" />
+  <use href="#plus" x="40" y="341" />
+  <use href="#plus" x="540" y="55" />
+  <path
+    d="M130 329 223 375Q234 381 247 375L471 263C498 249 515 266 515 246V106Q515 83 488 70L395 24Q381 17 367 24L73 171Q50 183 50 203V255Q50 270 74 282Z"
+    stroke="#707586"
+    stroke-dasharray="3 5"
+    stroke-width="1.7"
+  />
+  <g stroke="#151d31" stroke-linejoin="round" stroke-width="1.8">
+    <g transform="translate(334 34) skewY(24)">
+      <rect
+        fill="url(#ink)"
+        height="195"
+        rx="12"
+        stroke="none"
+        width="173"
+        x="12"
+        y="0"
+      />
+      <rect fill="#fcfcf6" height="195" rx="12" width="173" x="8" y="-9" />
+      <rect fill="url(#shade)" height="195" rx="12" width="173" x="8" y="-9" />
+      <rect fill="#fcfcf6" height="195" rx="12" width="173" />
+      <path d="M0 49h173" stroke="#192039" />
+      <g
+        fill="#192039"
+        font-family="monospace"
+        font-weight="bold"
+        stroke="none"
+      >
+        <text font-size="14" x="16" y="31">PAGE</text>
+        <text font-size="23" x="126" y="33">03</text>
+      </g>
+      <g stroke="#192039" transform="translate(17 68)">
+        <rect fill="#192039" height="22" rx="3" width="22" />
+        <path d="M34 4h88m-88 12h64" stroke-width="3.5" />
+      </g>
+      <g stroke="#192039" transform="translate(17 107)">
+        <rect fill="none" height="22" rx="3" width="22" />
+        <path d="M34 4h96m-96 12h91" stroke-width="3.5" />
+      </g>
+      <g stroke="#192039" transform="translate(17 146)">
+        <rect fill="none" height="22" rx="3" width="22" />
+        <path d="M34 4h69m-69 12h49" stroke-width="3.5" />
+      </g>
+    </g>
+    <g transform="translate(201 85) skewY(24)">
+      <rect
+        fill="url(#ink)"
+        height="195"
+        rx="12"
+        stroke="none"
+        width="173"
+        x="12"
+        y="0"
+      />
+      <rect fill="#4056e5" height="195" rx="12" width="173" x="8" y="-9" />
+      <rect fill="url(#shade)" height="195" rx="12" width="173" x="8" y="-9" />
+      <rect fill="#4056e5" height="195" rx="12" width="173" />
+      <path d="M0 49h173" stroke="#fff" />
+      <g fill="#fff" font-family="monospace" font-weight="bold" stroke="none">
+        <text font-size="14" x="16" y="31">PAGE</text>
+        <text font-size="23" x="126" y="33">02</text>
+      </g>
+      <g stroke="#fff" transform="translate(17 68)">
+        <rect fill="#fff" height="22" rx="3" width="22" />
+        <path d="M34 4h69m-69 12h64" stroke-width="3.5" />
+      </g>
+      <g stroke="#fff" transform="translate(17 107)">
+        <rect fill="none" height="22" rx="3" width="22" />
+        <path d="M34 4h88m-88 12h91" stroke-width="3.5" />
+      </g>
+      <g stroke="#fff" transform="translate(17 146)">
+        <rect fill="none" height="22" rx="3" width="22" />
+        <path d="M34 4h96m-96 12h49" stroke-width="3.5" />
+      </g>
+    </g>
+    <g transform="translate(68 136) skewY(24)">
+      <rect
+        fill="url(#ink)"
+        height="195"
+        rx="12"
+        stroke="none"
+        width="173"
+        x="12"
+        y="0"
+      />
+      <rect fill="#fcfcf6" height="195" rx="12" width="173" x="8" y="-9" />
+      <rect fill="url(#shade)" height="195" rx="12" width="173" x="8" y="-9" />
+      <rect fill="#fcfcf6" height="195" rx="12" width="173" />
+      <path d="M0 49h173" stroke="#192039" />
+      <g
+        fill="#192039"
+        font-family="monospace"
+        font-weight="bold"
+        stroke="none"
+      >
+        <text font-size="14" x="16" y="31">PAGE</text>
+        <text font-size="23" x="126" y="33">01</text>
+      </g>
+      <g stroke="#192039" transform="translate(17 68)">
+        <rect fill="#192039" height="22" rx="3" width="22" />
+        <path d="M34 4h96m-96 12h64" stroke-width="3.5" />
+      </g>
+      <g stroke="#192039" transform="translate(17 107)">
+        <rect fill="none" height="22" rx="3" width="22" />
+        <path d="M34 4h69m-69 12h91" stroke-width="3.5" />
+      </g>
+      <g stroke="#192039" transform="translate(17 146)">
+        <rect fill="none" height="22" rx="3" width="22" />
+        <path d="M34 4h88m-88 12h49" stroke-width="3.5" />
+      </g>
+    </g>
+    <g transform="translate(339 233) rotate(-12)">
+      <path
+        d="m6 10 6 89 20-20 20 34 21-11-19-35 29-4Z"
+        fill="url(#ink)"
+        stroke="none"
+      />
+      <path
+        d="m0 0 6 89 20-20 20 34 21-11-19-35 29-4Z"
+        fill="#fffef7"
+        stroke-width="3"
+      />
+      <path d="m12 23 4 42 13-13 22 37 3-2-21-38 17-2Z" fill="#18223e" />
+    </g>
+  </g>
+</svg>
