@@ -72,8 +72,10 @@ function search() {
   );
   entries.sort(
     (a, b) =>
+      Number(b.title.toLowerCase() === query) -
+        Number(a.title.toLowerCase() === query) ||
       Number(b.title.toLowerCase().includes(query)) -
-      Number(a.title.toLowerCase().includes(query))
+        Number(a.title.toLowerCase().includes(query))
   );
   results.replaceChildren();
   for (const entry of entries.slice(0, 10)) {

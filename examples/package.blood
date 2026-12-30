@@ -1,0 +1,14 @@
+Package {
+    name: "examples"
+    toolchain: "0.0.27"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "pager", source: .Git { url: "https://github.com/mstuart/blood-pager.git", rev: "f8044db0d06a5f1b832f4f8eb5a67cc592f823fe" }, caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}

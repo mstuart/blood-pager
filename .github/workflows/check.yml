@@ -31,6 +31,12 @@ jobs:
       - run: blood test --engine vm --frozen
       - run: blood test --engine native --release --frozen
       - run: bash scripts/check-examples.sh
+      - name: Test the documented public dependencies
+        working-directory: examples
+        run: |
+          blood pkg lock
+          blood check --frozen
+          blood test --engine native --frozen --offline
   docs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

@@ -881,3 +881,11 @@ article h3 {
     width: 94vw;
   }
 }
+.sample-link {
+  margin-top: 16px;
+  font-weight: 550;
+  color: var(--accent);
+}
+#examples .sample-link a:hover {
+  text-decoration: underline;
+}

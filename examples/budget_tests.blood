@@ -1,0 +1,9 @@
+namespace examples
+
+test "stop when another page would exceed the budget" {
+    let walk = pager.Pager.links("https://api.test/books", 1)?
+    let result = try walk.advance_link(.Some("?page=2"))
+    assert result is .Err(.PageLimit)
+    assert walk.current() == .Some("https://api.test/books")
+    assert walk.completed() == 0u64
+}

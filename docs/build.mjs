@@ -38,6 +38,7 @@ const distribution = [
   "README.md",
   "package.blood",
   "package.lock",
+  "examples/package.blood",
   ...testFiles,
   ...(await filesIn("src", ".blood")),
   "scripts/check-examples.sh",
@@ -66,6 +67,19 @@ await writeFile(
     cwd: "..",
     stdio: ["ignore", "pipe", "inherit"],
   })
+);
+
+const samples = "blood-pager-examples-0.1.0.zip";
+await writeFile(
+  resolve("dist", samples),
+  execFileSync(
+    "zip",
+    ["-q", "-X", "-j", "-", "examples/package.blood", ...testFiles],
+    {
+      cwd: "..",
+      stdio: ["ignore", "pipe", "inherit"],
+    }
+  )
 );
 
 // Keep every Blood example in the README and guides runnable as a test.
@@ -190,7 +204,7 @@ function home() {
        `<a class="card" href="${page.id}.html"><div class="tile">${icon(page.icon)}</div><div><h3>${page.title}</h3><p>${page.description}</p></div></a>`
    )
    .join("")}</div></div>
- <section id="examples"><div class="rule"><h2>Examples</h2></div>${tabs}</section>`;
+ <section id="examples"><div class="rule"><h2>Examples</h2></div>${tabs}<p class="sample-link"><a href="${samples}" download>Download examples and package.blood</a></p></section>`;
 }
 const pageLinks = (page) =>
   pages
@@ -199,6 +213,7 @@ const pageLinks = (page) =>
         `<a href="${p.id}.html" ${p === page ? 'aria-current="page"' : ""}>${p.title}</a>`
     )
     .join("");
+const exampleDownload = `<p><a class="download" href="${samples}" download>Download the examples</a></p>`;
 const download = `<p><a class="download" href="${archiveName}" download>Download blood-pager v0.1.0</a></p>`;
 const search = [];
 const trailingHyphen = /-$/u;
@@ -225,6 +240,7 @@ function docPage(source) {
   };
   const html = marked.parse(
     source
+      .replace("<!-- examples -->", exampleDownload)
       .replace("<!-- download -->", download)
       .replaceAll(/\]\((?<route>start|guide|api)\.md/gu, "]($<route>.html"),
     {

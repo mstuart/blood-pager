@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 const routes = ["/index.html", "/start.html", "/guide.html", "/api.html"];
@@ -209,3 +209,26 @@ for (const width of [320, 390, 860, 1280]) {
     expect(clipped).toBe(0);
   });
 }
+
+test("both example links serve a complete project", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/");
+  const path = await page
+    .getByRole("link", { name: "Download examples and package.blood" })
+    .getAttribute("href");
+  await page.goto("/start.html");
+  await expect(
+    page.getByRole("link", { name: "Download the examples" })
+  ).toHaveAttribute("href", path);
+  const result = await request.get(`/${path}`);
+  expect(result.ok()).toBe(true);
+  const bytes = await result.body();
+  expect(bytes.subarray(0, 4).toString("hex")).toBe("504b0304");
+  const files = await readdir("../examples");
+  expect(bytes.includes("package.blood")).toBe(true);
+  for (const file of files.filter((name) => name.endsWith("_tests.blood"))) {
+    expect(bytes.includes(file)).toBe(true);
+  }
+});

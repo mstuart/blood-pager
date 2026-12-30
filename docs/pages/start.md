@@ -1,43 +1,31 @@
 # Get started
 
-Page through an HTTP API with opaque cursors, offsets, page numbers, or `Link` headers. Your application owns the HTTP client, credentials, and retry policy.
-
-<!-- download -->
-
-## Verify the package
-
-Use [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27), Git, and a C compiler supported by Blood. The package has no dependencies and requests no capabilities.
-
-Run the following commands from the library root.
-
-```sh
-blood check --frozen --offline
-blood test --engine native --frozen --offline
-```
+Build the next request URL for an HTTP API that uses cursors, offsets, page numbers, or `Link` headers. Fetch each page with your own Blood client. This example runs as a native test without a live server.
 
 ## Install in an application
 
-Use a Git checkout of `blood-pager`. If you extracted a source archive, initialize a repository in that directory first.
+Use [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27), Git, and a C compiler supported by Blood. The library has no package dependencies and requires no capabilities.
+
+If you already have a Blood application, open its root directory and skip the setup block. To try the example in a new directory, create a package named `examples`.
 
 ```sh
-git init -b main
-git add -- src package.blood package.lock LICENSE
-git commit -m "Import blood-pager 0.1.0"
+mkdir examples
+cd examples
+git init
+printf '%s\n' 'Package { name: "examples", toolchain: "0.0.27", caps: [] }' > package.blood
 ```
 
-From the root of your Blood application, point `lib` at that checkout and pin its current commit. Use an absolute path without spaces in the file URL.
+Add the public Git dependency at a fixed revision. Allow network access for the first fetch.
 
 ```sh
-lib=/absolute/path/to/blood-pager
-blood pkg add "file://$lib" --name=pager --rev="$(git -C "$lib" rev-parse HEAD)"
-blood check --frozen
+blood pkg add https://github.com/mstuart/blood-pager.git --name=pager --rev=f8044db0d06a5f1b832f4f8eb5a67cc592f823fe
 ```
 
-For a shared project, replace `file://$lib` with a Git URL that every contributor and CI runner can fetch. The remote must contain the pinned commit. Commit `package.blood` and `package.lock` together.
+Check that `package.blood` lists `pager` and that `package.lock` records the revision. Commit both files together in a shared application.
 
 ## Advance a cursor
 
-Save this test as `cursor_tests.blood` in the source directory of a package named `examples`. If your package has a different name, change the namespace to match.
+Save this test as `cursor_tests.blood` next to the new manifest. For an existing application, use its source directory and change `namespace examples` to match the package name.
 
 ```blood
 namespace examples
@@ -53,12 +41,50 @@ test "encode an opaque cursor once" {
 }
 ```
 
-Run `blood test --engine native --frozen`. The second URL preserves the language filter and encodes the raw token. Passing `.None` ends the walk after the second response.
+Check the package and run the test from the application root.
+
+```sh
+blood check --frozen
+blood test --engine native --frozen
+```
+
+The new package should report one passing test. The second URL keeps the language filter and encodes the raw token once. Passing `.None` ends the walk after two pages.
+
+Use `current()` to get the pending URL. After a successful fetch and decode, call `advance_cursor` with the next token. Use `.None` only when the response signals the end. The test supplies those signals directly, so it makes no requests.
+
+See the [guide](guide.md) for integration examples and the [API reference](api.md) for limits and failures.
+
+## Run all examples
+
+You can run the [example project](https://github.com/mstuart/blood-pager/tree/main/examples) with its own `package.blood`. Extract the example ZIP into an empty directory and run these commands there. Git needs access to GitHub for the first install.
+
+<!-- examples -->
+
+```sh
+git init -q
+blood pkg lock
+blood check --frozen
+blood test --engine native --frozen
+```
+
+Expect `passed=7` and `failed=0`. Once the dependencies are cached, rerun the tests with `blood test --engine native --frozen --offline`.
+
+## Verify the package
+
+To test the library itself, use the [public repository](https://github.com/mstuart/blood-pager) or extract the source archive below.
+
+<!-- download -->
+
+Run these commands from the library root.
+
+```sh
+blood check --frozen --offline
+blood test --engine native --frozen --offline
+bash scripts/check-examples.sh
+```
+
+The script runs the first test without capabilities, then fetches Blood's official `http` package for the integration example. Allow Git access to the official repository. The tests use local fixtures.
 
 ## Run the client example
 
-From the library root, run `bash scripts/check-examples.sh`. The script creates a temporary application, pins the current library source, and runs the examples with Blood’s official `http` package. The first run needs access to the official package repository. The tests use a stub and send no HTTP requests to an API.
-
-The client example follows two pages, reads all `Link` fields, and checks the order of the results. The HTTP package and its capabilities belong to the example application.
-
-Read the [pagination guide](guide.md) for HTTP integration and the [API reference](api.md) for limits and errors.
+The script above also runs the [HTTP client test](guide.md#use-the-blood-http-client). Its stub returns two separate `Link` fields on the first page. The second page has no continuation. The test checks both titles and confirms the client made exactly two requests.

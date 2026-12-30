@@ -1,45 +1,12 @@
 # blood-pager
 
-Page through an HTTP API with opaque cursors, offsets, page numbers, or `Link` headers. Your application owns the HTTP client, credentials, and retry policy.
+[![Blood checks](https://github.com/mstuart/blood-pager/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/mstuart/blood-pager/actions/workflows/check.yml)
 
-Read `current()`, send the request with your client, and advance after a successful response. A failed advance leaves the same request pending. Stop early by leaving the loop.
+Build the next request URL for an HTTP API that uses cursors, offsets, page numbers, or `Link` headers. Fetch each page with your own Blood client.
 
-[Get started](docs/pages/start.md) · [Pagination](docs/pages/guide.md) · [API reference](docs/pages/api.md) · [Examples](examples/)
-
-## Verify the package
-
-Use [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27), Git, and a C compiler supported by Blood. The package has no dependencies and requests no capabilities.
-
-Run the following commands from the library root.
-
-```sh
-blood check --frozen --offline
-blood test --engine native --frozen --offline
-```
-
-## Install in an application
-
-Use a Git checkout of `blood-pager`. If you extracted a source archive, initialize a repository in that directory first.
-
-```sh
-git init -b main
-git add -- src package.blood package.lock LICENSE
-git commit -m "Import blood-pager 0.1.0"
-```
-
-From the root of your Blood application, point `lib` at that checkout and pin its current commit. Use an absolute path without spaces in the file URL.
-
-```sh
-lib=/absolute/path/to/blood-pager
-blood pkg add "file://$lib" --name=pager --rev="$(git -C "$lib" rev-parse HEAD)"
-blood check --frozen
-```
-
-For a shared project, replace `file://$lib` with a Git URL that every contributor and CI runner can fetch. The remote must contain the pinned commit. Commit `package.blood` and `package.lock` together.
+[Install](#install-in-an-application) · [Get started](docs/pages/start.md) · [Pagination guide](docs/pages/guide.md) · [API reference](docs/pages/api.md) · [Examples](#run-all-examples)
 
 ## Advance a cursor
-
-Save this test as `cursor_tests.blood` in the source directory of a package named `examples`. If your package has a different name, change the namespace to match.
 
 ```blood
 namespace examples
@@ -55,17 +22,72 @@ test "encode an opaque cursor once" {
 }
 ```
 
-Run `blood test --engine native --frozen`. The second URL preserves the language filter and encodes the raw token. Passing `.None` ends the walk after the second response.
+The second URL keeps the language filter and encodes the raw token once. Passing `.None` ends the walk after two pages.
+
+## Install in an application
+
+Use [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27), Git, and a C compiler supported by Blood. The library has no package dependencies and requires no capabilities.
+
+Run these commands from the directory containing your application's `package.blood`. The first fetch needs network access.
+
+```sh
+blood pkg add https://github.com/mstuart/blood-pager.git --name=pager --rev=f8044db0d06a5f1b832f4f8eb5a67cc592f823fe
+blood check --frozen
+```
+
+Commit `package.blood` and `package.lock` together. To run the example, save [`cursor_tests.blood`](examples/cursor_tests.blood) in your application's source directory, match the namespace to your package name, and run `blood test --engine native --frozen`.
+
+## Choose a continuation
+
+Read `current()`, fetch and decode that URL, then advance once. Stop when `current()` returns `.None`. If a request fails, you can retry the same URL without changing the pager.
+
+| Your API returns | Start with | Pass to the next call |
+| --- | --- | --- |
+| [An opaque token](examples/cursor_tests.blood) | `Pager.cursor` | The raw value in `advance_cursor`, or `.None` to finish |
+| [A record count](examples/offset_tests.blood) | `Pager.offset` | The number received in `advance_count` |
+| [A page of records](examples/pages_tests.blood) | `Pager.pages` | The count in `advance_count`. A continuation increments the page number by one. |
+| [A URL or Link fields](examples/links_tests.blood) | `Pager.links` | The URL in `advance_link` or all field values in `advance_headers` |
+
+Count-based walks continue on full pages by default. Pass `.Some(true)` or `.Some(false)` as the second argument to `advance_count` when the server explicitly indicates whether more results remain.
+
+## Compatibility
+
+The default budget covers 1,000 pages, including the first. An invalid continuation leaves the pending URL and count unchanged. Stop on `Cycle` or `PageLimit` and report an incomplete result. Cursor and link modes store previous tokens or URLs to detect cycles. See [limits](docs/pages/api.md#limits) and [errors](docs/pages/api.md#errors).
+
+Link mode rejects changes to scheme, host, or effective port. Validate the starting URL and any redirects in your client before forwarding credentials. The [official HTTP package](https://github.com/anomalyco/blood/blob/v0.0.27/pkg/http/package.blood) warns against using its current TLS implementation in production.
 
 ## Run the client example
 
-From the library root, run `bash scripts/check-examples.sh`. The script creates a temporary application, pins the current library source, and runs the examples with Blood’s official `http` package. The first run needs access to the official package repository. The tests use a stub and send no HTTP requests to an API.
+The [HTTP client test](examples/client_tests.blood) reads two pages through a stub. It checks both the request count and the order of the results. Run the example script below to try it.
 
-The client example follows two pages, reads all `Link` fields, and checks the order of the results. The HTTP package and its capabilities belong to the example application.
+## Run all examples
+
+From the repository root, run the [example project](examples/) with its [pinned dependencies](examples/package.blood). The first run needs GitHub access.
+
+```sh
+cd examples
+blood pkg lock
+blood check --frozen
+blood test --engine native --frozen
+```
+
+Expect `passed=7` and `failed=0`. To test local changes, return to the repository root and run `bash scripts/check-examples.sh`.
+
+## Verify the package
+
+Run the tests from the root of this repository.
+
+```sh
+blood check --frozen --offline
+blood test --engine native --frozen --offline
+bash scripts/check-examples.sh
+```
+
+The script runs the first test without capabilities, then fetches Blood's official `http` package for the integration example. Allow Git access to the official repository. The tests use local fixtures.
 
 ## Build the docs
 
-Use Node.js 24, npm, and Info-ZIP’s `zip` command. The site and its dependencies live in `docs/`.
+Use Node.js 24, npm, and Info-ZIP's `zip` command. If Chromium is already installed, set `CHROMIUM_PATH` to its executable and skip the browser installation.
 
 ```sh
 cd docs
@@ -76,12 +98,8 @@ npm test
 npm start
 ```
 
-Open [the local site](http://127.0.0.1:4173). To use an installed Chromium, set `CHROMIUM_PATH` to its executable and skip the browser installation. `npm run check` runs Ultracite with Biome. `npm run format` applies fixes. `npm run build` writes a standalone site to `docs/dist/`. Serve that directory on any static host.
-
-## Compatibility
-
-Tested with Blood 0.0.27. Link mode rejects changes to the HTTP origin. Configure redirects, timeouts, and response size limits on the client separately. The [official HTTP package](https://github.com/anomalyco/blood/blob/v0.0.27/pkg/http/package.blood) warns against using its current TLS implementation in production. This library does not depend on it.
+`npm run check` runs Ultracite. `npm test` builds the site and runs the browser tests. By default, `npm start` serves `http://127.0.0.1:4173`.
 
 ## License
 
-[MIT](LICENSE) © 2026 mstuart.
+[MIT](LICENSE)

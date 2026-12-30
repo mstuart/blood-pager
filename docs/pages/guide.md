@@ -1,6 +1,6 @@
 # Pagination
 
-Read the continuation signal your API sends. A cursor, a link, and a page count each have a different stopping rule.
+Use one pager per result set. Choose the constructor that matches the API, then advance only after you have a usable response. [Install the package](start.md) to run the examples.
 
 ## Choose a strategy
 
@@ -88,7 +88,7 @@ If a JSON body already supplies the target, pass it directly to `advance_link`. 
 
 ## Use the Blood HTTP client
 
-Run `bash scripts/check-examples.sh` from the repository root. This test uses the official client's stub. The first route returns two separate `Link` fields. The second matches the query string and ends the walk.
+After you [verify the package](start.md#verify-the-package), inspect the two requests in this test. This test uses the official client's stub. The first route returns two separate `Link` fields. The second matches the query string and ends the walk.
 
 ```blood
 namespace examples
@@ -144,6 +144,26 @@ test "reject a new origin without changing the pending request" {
 }
 ```
 
-The same-origin check covers URLs the pager produces. Apply your own allowlist to the starting URL. Disable automatic redirects or validate every hop before forwarding credentials. Set client timeouts and response size limits separately. Never log raw cursor tokens.
+## Set a page budget
+
+A budget of one allows the first page if it ends the walk. If the response advertises another page, the advance fails. In this example the client has received a page, but the pager has accepted zero pages.
+
+```blood
+namespace examples
+
+test "stop when another page would exceed the budget" {
+    let walk = pager.Pager.links("https://api.test/books", 1)?
+    let result = try walk.advance_link(.Some("?page=2"))
+    assert result is .Err(.PageLimit)
+    assert walk.current() == .Some("https://api.test/books")
+    assert walk.completed() == 0u64
+}
+```
+
+Report the partial result or restart with a larger budget after checking the API's stopping rule. Use a separate retry budget for network failures. A fetch without a successful advance consumes no pages.
+
+## Protect credentials
+
+The same-origin check covers URLs the pager produces. Apply your own allowlist to the starting URL. Disable automatic redirects when following relative links. A redirect can change the base URL, and the pager only knows the URL from `current()`. If your client follows redirects, validate each hop before forwarding credentials and resolve relative targets against the final response URL before calling `advance_link`. Set client timeouts and response size limits separately. Never log raw cursor tokens.
 
 Blood's [HTTP package](https://github.com/anomalyco/blood/blob/v0.0.27/pkg/http/package.blood) labels its TLS implementation pre-alpha. Use a transport you trust for production traffic.
