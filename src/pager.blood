@@ -188,7 +188,53 @@ pub fn Pager.advance_link(mut p: Pager, target: Option<str>) fails { Error } {
 /// Follow an unambiguous rel=next from all Link field values for this
 /// response. Missing next completes the walk. Invalid fields fail atomically.
 pub fn Pager.advance_headers(mut p: Pager, values: [str]) fails { Error } {
+    p.advance_relation(values, "next")?
+}
+
+/// Requests still allowed, including the current request. Zero at completion.
+pub fn Pager.remaining(p: Pager) -> u64 {
+    if p.url.is_none() { return 0 }
+    p.max_pages - p.done
+}
+
+/// Current offset or page number without parsing a URL.
+pub fn Pager.position(p: Pager) -> Option<u64> {
+    if p.url.is_some() && p.mode is .Count { .. } { return .Some(p.position) }
+    .None
+}
+
+/// Accept an offset response with an absolute total, including records before start.
+pub fn Pager.advance_total(mut p: Pager, count: u64, total: u64) fails { Error } {
+    if p.url.is_none() { fail .Finished }
+    let .Count { by_page, .. } = p.mode else { fail .WrongMode }
+    if by_page { fail .WrongMode }
+    if p.position > total || count > total - p.position { fail .InvalidCount }
+    p.advance_count(count, .Some(count < total - p.position))?
+}
+
+/// Accept a numbered page with an inclusive last page in the same numbering scheme.
+pub fn Pager.advance_page(mut p: Pager, count: u64, last: u64) fails { Error } {
+    if p.url.is_none() { fail .Finished }
+    let .Count { by_page, .. } = p.mode else { fail .WrongMode }
+    if !by_page { fail .WrongMode }
+    if last < p.position { fail .InvalidCount }
+    p.advance_count(count, .Some(p.position < last))?
+}
+
+/// Resolve a prospective continuation without consuming a slot or recording a visit.
+pub fn Pager.preview_link(p: Pager, target: str) -> str fails { Error } {
+    let .Some(current) = p.url else { fail .Finished }
+    if !(p.mode is .Links) { fail .WrongMode }
+    let next = resolve_next(current, target)?
+    if p.done == p.max_pages - 1 { fail .PageLimit }
+    check_length(next)?
+    if p.seen.contains(next) { fail .Cycle }
+    next
+}
+
+/// Follow a unique unanchored relation, such as prev for a reverse walk.
+pub fn Pager.advance_relation(mut p: Pager, values: [str], relation: str) fails { Error } {
     if p.url.is_none() { fail .Finished }
     if !(p.mode is .Links) { fail .WrongMode }
-    p.advance_link(next_link(values)?)?
+    p.advance_link(link_for(values, relation)?)?
 }

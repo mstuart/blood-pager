@@ -132,3 +132,12 @@ test "opaque query values and encoded key aliases retain surrounding fields" {
     let p = Pager.cursor("https://api.example/?flag&&raw=%FF&after%2B=old&%61fter%2b&after+=keep&x=a=b", "after+", .Some("+"))?
     assert p.current() == .Some("https://api.example/?flag&&raw=%FF&after+=keep&x=a=b&after%2B=%2B")
 }
+
+test "empty explicit ports are not silently normalized away" {
+    for url in ["https://api.example:", "http://[::1]:/path", "https://api.example:?page=1"] {
+        assert (try Pager.links(url)) is .Err(.InvalidUrl)
+    }
+    let p = Pager.links("https://api.example/")?
+    assert (try p.advance_link(.Some("//api.example:/two"))) is .Err(.InvalidUrl)
+    assert p.completed() == 0
+}

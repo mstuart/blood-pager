@@ -22,7 +22,9 @@ The URL and key arguments are `str` values. Pass cursor `start` as `Option<str>`
 | `current()`   | A copy of the pending URL as `Option<str>`. Returns `.None` after normal completion. |
 | `completed()` | The number of accepted responses as `u64`. Includes the last page.                   |
 
-You can read state repeatedly. A failed advance preserves both values. Discard the instance to cancel a walk. An in-flight request belongs to the client.
+`remaining()` counts the pending request and all unused slots as a `u64`. Early completion returns zero. `position()` returns the pending page number or offset as `Option<u64>` and returns `.None` in cursor mode, link mode or after completion.
+
+You can read state repeatedly. A failed advance preserves all values. Discard the instance to cancel a walk. An in-flight request belongs to the client.
 
 ## Advance methods
 
@@ -37,7 +39,15 @@ An advance mutates the pager in place. The method must match the constructor. On
 
 For `advance_count`, the returned count must be at most the requested size. Pass `.Some(false)` to end even on a full page. Pass `.Some(true)` to continue after a short page. When the count is zero, only page-number mode can continue. It increments the page number by one.
 
+Use `advance_total(count: u64, total: u64)` in offset mode when the server supplies an absolute record total. The total includes items before the starting offset. A count past the total, an offset past the total or zero progress with records remaining fails with `InvalidCount`.
+
+Use `advance_page(count: u64, last: u64)` in page mode when the server supplies an inclusive last page number. A last page behind the current position fails with `InvalidCount`. Both methods still enforce page size and budget.
+
 ## Link selection
+
+`link_for(values: [str], relation: str)` selects an unresolved target for one relation. `advance_relation(values: [str], relation: str)` follows it with the same checks as `advance_headers` and finishes if absent. Use `preview_link(target: str)` on a link pager to resolve a target and check origin, cycle and page budget without recording a visit. The result is a request URL and can contain sensitive query values.
+
+Empty explicit ports such as `https://api.example:/items` fail with `InvalidUrl` for both initial and continuation URLs.
 
 `pager.next_link(values: [str])` returns `Option<str>` and can fail with `InvalidLink`. It selects the unresolved target. Use `advance_headers` when you also need URL validation and origin checks.
 

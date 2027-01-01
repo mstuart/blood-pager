@@ -209,7 +209,7 @@ priv fn parse_links(values: [str]) -> Vec<Link> fails { Error } {
 
 /// Return the unique matching target for the default context. Ignore links
 /// with explicit anchors and reject multiple matches, even across field lines.
-priv fn link_for(values: [str], relation: str) -> Option<str> fails { Error } {
+pub fn link_for(values: [str], relation: str) -> Option<str> fails { Error } {
     if relation.len() > 16384 { fail .InvalidLink }
     link_relation(relation)?
     let links = parse_links(values)?
