@@ -167,3 +167,9 @@ Report the partial result or restart with a larger budget after checking the API
 The same-origin check covers URLs the pager produces. Apply your own allowlist to the starting URL. Disable automatic redirects when following relative links. A redirect can change the base URL, and the pager only knows the URL from `current()`. If your client follows redirects, validate each hop before forwarding credentials and resolve relative targets against the final response URL before calling `advance_link`. Set client timeouts and response size limits separately. Never log raw cursor tokens.
 
 Blood's [HTTP package](https://github.com/anomalyco/blood/blob/v0.0.27/pkg/http/package.blood) labels its TLS implementation pre-alpha. Use a transport you trust for production traffic.
+
+## Use an explicit endpoint
+
+Suppose a walk starts at offset 10, requests five items and receives only two of a total of 17. Call `advance_total(2, 17)` to request offset 12. The next five items reach the total exactly, so `advance_total(5, 17)` finishes without an extra request.
+
+For zero-based pages, a report of four pages means the last index is three. Supply that index to `advance_page` even when a filtered intermediate page is empty. For a backwards Link walk, call `advance_relation(headers, "prev")` consistently on every response.

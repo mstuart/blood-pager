@@ -202,3 +202,59 @@ test "opaque cursor round-trips all ASCII bytes without adding query fields" {
     assert p.completed() == 128
     assert (try p.advance_cursor(.Some(" "))) is .Err(.Cycle)
 }
+
+test "absolute totals permit short intermediate pages and end on an exact full page" {
+    let p = Pager.offset(ITEMS, 5, 10)?
+    assert p.position() == .Some(10) && p.remaining() == 1000
+    p.advance_total(2, 17)?
+    assert p.position() == .Some(12) && p.remaining() == 999
+    assert (try p.advance_total(0, 17)) is .Err(.InvalidCount)
+    assert (try p.advance_total(5, 16)) is .Err(.InvalidCount)
+    assert (try p.advance_total(0, 11)) is .Err(.InvalidCount)
+    assert (try p.advance_page(5, 12)) is .Err(.WrongMode)
+    assert p.position() == .Some(12) && p.completed() == 1
+    p.advance_total(5, 17)?
+    assert p.position().is_none() && p.remaining() == 0
+    assert (try p.advance_total(0, 0)) is .Err(.Finished)
+}
+
+test "offset totals cannot wrap or spend the final slot on a failed continuation" {
+    let p = Pager.offset(ITEMS, 2, std.u64.MAX - 1, "offset", "limit", 1)?
+    assert (try p.advance_total(2, std.u64.MAX)) is .Err(.InvalidCount)
+    p.advance_total(1, std.u64.MAX)?
+    assert p.completed() == 1
+    let small = Pager.offset(ITEMS, 2, 0, "offset", "limit", 1)?
+    assert (try small.advance_total(1, 2)) is .Err(.PageLimit)
+    assert small.remaining() == 1 && small.completed() == 0
+    small.advance_total(0, 0)?
+    assert small.remaining() == 0
+}
+
+test "inclusive last page handles zero-based, filtered and full final pages" {
+    let p = Pager.pages(ITEMS, 3, 0)?
+    assert (try p.advance_total(1, 1)) is .Err(.WrongMode)
+    p.advance_page(0, 1)?
+    assert p.position() == .Some(1)
+    assert (try p.advance_page(2, 0)) is .Err(.InvalidCount)
+    assert (try p.advance_page(4, 1)) is .Err(.InvalidCount)
+    p.advance_page(3, 1)?
+    assert p.remaining() == 0 && p.completed() == 2
+    let last = Pager.pages(ITEMS, 1, std.u64.MAX)?
+    last.advance_page(1, std.u64.MAX)?
+    assert last.position().is_none()
+}
+
+test "reverse walks preview safely and reject ambiguous relations without moving" {
+    let p = Pager.links(ITEMS, 2)?
+    assert p.position().is_none()
+    assert p.preview_link("?page=2#top")? == "$ITEMS?page=2"
+    assert (try p.preview_link("#same")) is .Err(.Cycle)
+    assert (try p.preview_link("https://other.example/")) is .Err(.CrossOrigin)
+    assert (try p.advance_relation(["<a>; rel=prev", "<b>; rel=PREV"], "prev")) is .Err(.InvalidLink)
+    assert p.remaining() == 2 && p.current() == .Some(ITEMS)
+    p.advance_relation(["<?page=2>; rel=prev, <?page=4>; rel=next"], "PREV")?
+    assert p.current() == .Some("$ITEMS?page=2")
+    assert (try p.preview_link("?page=1")) is .Err(.PageLimit)
+    p.advance_relation(["<a>; rel=next"], "prev")?
+    assert p.completed() == 2 && p.remaining() == 0
+}

@@ -39,8 +39,9 @@ priv fn validate_reference(raw: str, absolute: bool) fails { Error } {
     for i in host..end {
         let b = bytes[i]
         if b == '@' { fail .InvalidUrl }
+        if b == ':' && i + 1 == end { fail .InvalidUrl }
         if b == '/' || b == '?' || b == '#' {
-            if i == host { fail .InvalidUrl }
+            if i == host || bytes[i - 1] == ':' { fail .InvalidUrl }
             break
         }
     }
